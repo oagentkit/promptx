@@ -4,5 +4,5 @@ github.com/oagentkit/textx v0.14.0 h1:Gb+d23Zqx0j+b3GUx4hKyMWoXpzU0jptyq4DI1szKr
 github.com/oagentkit/textx v0.14.0/go.mod h1:jtE25GphOfM3+XBo1aBa26UKfzxn+np46qCG0tId6jU=
 github.com/oekit/concurrency v0.43.0 h1:G2Ykk0hNIJJ1tJuRfodJTxbUiBZff04U547aPlQyHMk=
 github.com/oekit/concurrency v0.43.0/go.mod h1:Celx27Mn+7qNCV+wkt6c135qVQNNNDXagpAP8pad4/w=
-github.com/oekit/pkg v0.68.2 h1:9nBYUcjqsP4xOQZuh73dNE3baM6MqjcXxu95wLYdYhg=
-github.com/oekit/pkg v0.68.2/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
+github.com/oekit/pkg v0.69.0 h1:HF8PhU/HAoNcUAf2wIn+i4teakYzhL8q2Rz1GMhdo74=
+github.com/oekit/pkg v0.69.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
