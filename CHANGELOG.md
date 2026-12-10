@@ -11,6 +11,7 @@
   兼容基线）
 - 宿主注入面不收窄：自定义优先，未注入回落本缺省
 
+- 杂务(deps)：依赖地板追到最新——github.com/oagentkit/guardx v0.32.0
 - 杂务(deps)：依赖地板追到最新——github.com/oagentkit/guardx v0.31.0
 
 | 依赖 | 现地板 | 抬到 |
