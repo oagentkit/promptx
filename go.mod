@@ -5,6 +5,6 @@ go 1.26.0
 require (
 	github.com/oagentkit/guardx v0.34.0
 	github.com/oagentkit/textx v0.16.0
-	github.com/oekit/concurrency v0.54.0
-	github.com/oekit/pkg v0.87.0
+	github.com/oekit/concurrency v0.55.0
+	github.com/oekit/pkg v0.88.1
 )
