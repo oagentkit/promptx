@@ -414,11 +414,19 @@ func parseStatusLines(stOut string) []string {
 	}
 	var status []string
 	for _, l := range strings.Split(strings.TrimRight(stOut, "\n"), "\n") {
-		if strings.TrimSpace(l) != "" {
-			status = append(status, l)
+		if strings.TrimSpace(l) == "" {
+			continue
 		}
+		// 首个非空行以 ## 开头是分支元信息（-b 恒输出），不是工作区状态
+		// （promptx#172）：旧实现只按「非空行 <=1 即 clean」截断，有改动时
+		// 把 ## main... 一起当状态行返回，与函数 doc「首行 ## 是分支元信息」
+		// 相悖，GitSection 的 Status 区混入该行。
+		if len(status) == 0 && strings.HasPrefix(l, "##") {
+			continue
+		}
+		status = append(status, l)
 	}
-	if len(status) <= 1 {
+	if len(status) == 0 {
 		return nil
 	}
 	return status
