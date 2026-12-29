@@ -29,6 +29,7 @@
 package memorypipe
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -100,10 +101,15 @@ func Build(entries []Entry, q Query) (Result, error) {
 
 	// 同 ID 或同正文只留**最新**一条：重复注入既挤占窗口，又让「哪条是当前的」
 	// 无从判断（两条正文不同而 ID 相同的记忆，读者只能猜）。
+	//
+	// 去重键按来源分区（issue #179）：有 ID 用 "id:"+ID，无 ID 用 "text:"+Text。
+	// 旧实现有 ID 直接用 e.ID，与无 ID 的 "text:"+Text 共用同一平面——真 ID
+	// 恰为 "text:<另一条无 ID 条目的正文>" 时两条同键，被静默合并（不 pieces
+	// 也不 dropped），历史数据无声丢失。分区后 ID 与 Text 永不互相撞键。
 	latest := map[string]Entry{}
 	for _, e := range entries {
-		key := e.ID
-		if key == "" {
+		key := "id:" + e.ID
+		if e.ID == "" {
 			key = "text:" + e.Text
 		}
 		prev, ok := latest[key]
@@ -121,7 +127,8 @@ func Build(entries []Entry, q Query) (Result, error) {
 	// （ineligible 只拒「ID 与 Text 同时为空」），两条空 ID 条目按 ID 比较恒等，
 	// slices.SortFunc 非稳定——输出顺序随 map 迭代序漂移，配 MaxItems/MaxBytes
 	// 时哪条被注入随运行变化，Result 不可复现。去重键对空 ID 条目是
-	// "text:"+Text，必不相同（同键已在去重时合并）。
+	// "text:"+Text，必不相同（同键已在去重时合并）；有 ID 条目恒为 "id:"+ID，
+	// 与空 ID 条目的键空间互斥（issue #179）。
 	slices.SortFunc(keys, func(a, b string) int {
 		ea, eb := latest[a], latest[b]
 		if c := ea.At.Compare(eb.At); c != 0 {
@@ -202,6 +209,14 @@ func ineligible(e Entry, q Query) string {
 // ID 为空的条目（合法输入）显式标注「无 id」（issue #203）——渲染出一个
 // 空的 id= 槽位会让模型拿一个空串当引用锚点，且看不出是「这条没有 id」
 // 还是「标记坏了」。
+//
+// 防注入（issue #178）：ID / Source / 正文都是不可信输入，渲染时——
+//   - ID 与 Source 经 escapeMarkerField 单行化+转义，不得伪造新的条目头
+//     或新的 source= 字段；
+//   - 正文经 sanitizePromptBody 中和 <memory> / </memory> 围栏变体与
+//     行首伪造条目头，不得提前闭合围栏或冒充另一条可信条目。
+//
+// 合法输入（普通标识符与不含围栏/伪造头的正文）的输出格式逐字不变。
 func (r Result) Prompt() string {
 	if len(r.Pieces) == 0 {
 		return ""
@@ -213,20 +228,59 @@ func (r Result) Prompt() string {
 		if p.Entry.ID == "" {
 			b.WriteString("<无id>")
 		} else {
-			b.WriteString(p.Entry.ID)
+			b.WriteString(escapeMarkerField(p.Entry.ID))
 		}
 		b.WriteString(" source=")
-		b.WriteString(p.Entry.Source)
+		b.WriteString(escapeMarkerField(p.Entry.Source))
 		b.WriteString(" at=")
 		b.WriteString(p.Entry.At.UTC().Format(time.RFC3339))
 		b.WriteString("]\n")
-		b.WriteString(p.Text)
+		b.WriteString(sanitizePromptBody(p.Text))
 		b.WriteString("\n")
 	}
 	if r.Truncated {
 		b.WriteString("[已按预算裁剪：部分条目未注入]\n")
 	}
 	b.WriteString("</memory>")
+	return b.String()
+}
+
+// memoryFenceRe 匹配记忆围栏标签（<memory> / </memory> 的大小写与空白变体）。
+var memoryFenceRe = regexp.MustCompile(`(?i)<\s*/?\s*memory`)
+
+// forgedHeaderRe 匹配正文里伪造条目头的行首（`[id=`）。
+var forgedHeaderRe = regexp.MustCompile(`(?m)^([ \t]*)\[id=`)
+
+// sanitizePromptBody 中和不可信正文里的围栏标签与伪造条目头行（issue #178）：
+// 正文里的 </memory> 变体若原样输出会提前闭合围栏，后续内容落到围栏外被当成
+// 普通指令；行首的 [id=... source=... at=...] 会让模型误认成另一条可信条目头。
+// 统一把匹配到的 `<` 转义为 &lt;、行首 `[` 转义为 &#91;（保留其余原文，
+// 合法正文逐字不变）。
+func sanitizePromptBody(body string) string {
+	body = memoryFenceRe.ReplaceAllStringFunc(body, func(m string) string {
+		return strings.Replace(m, "<", "&lt;", 1)
+	})
+	return forgedHeaderRe.ReplaceAllString(body, "$1&#91;id=")
+}
+
+// escapeMarkerField 条目头字段（ID / Source）的实体转义（issue #178）：
+// 条目头是一行 `[id=… source=… at=…]`，字段里的换行/控制字符/空白或
+// 结构符（`[` `]` `=` `<` `>`）原样进入会伪造出新的条目头或新字段
+// （如 ID 含换行 ⇒ 一行 [source=trusted …]），故按字节做百分号编码；
+// `%` 一并编码保证可逆，普通标识符（字母数字/连字符/中文等）逐字不变。
+func escapeMarkerField(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= ' ' || c == 0x7f || strings.IndexByte("%[]=<>", c) >= 0 {
+			b.WriteByte('%')
+			b.WriteByte(hex[c>>4])
+			b.WriteByte(hex[c&0x0f])
+			continue
+		}
+		b.WriteByte(c)
+	}
 	return b.String()
 }
 
