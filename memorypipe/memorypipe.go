@@ -101,10 +101,15 @@ func Build(entries []Entry, q Query) (Result, error) {
 
 	// 同 ID 或同正文只留**最新**一条：重复注入既挤占窗口，又让「哪条是当前的」
 	// 无从判断（两条正文不同而 ID 相同的记忆，读者只能猜）。
+	//
+	// 去重键按来源分区（issue #179）：有 ID 用 "id:"+ID，无 ID 用 "text:"+Text。
+	// 旧实现有 ID 直接用 e.ID，与无 ID 的 "text:"+Text 共用同一平面——真 ID
+	// 恰为 "text:<另一条无 ID 条目的正文>" 时两条同键，被静默合并（不 pieces
+	// 也不 dropped），历史数据无声丢失。分区后 ID 与 Text 永不互相撞键。
 	latest := map[string]Entry{}
 	for _, e := range entries {
-		key := e.ID
-		if key == "" {
+		key := "id:" + e.ID
+		if e.ID == "" {
 			key = "text:" + e.Text
 		}
 		prev, ok := latest[key]
@@ -122,7 +127,8 @@ func Build(entries []Entry, q Query) (Result, error) {
 	// （ineligible 只拒「ID 与 Text 同时为空」），两条空 ID 条目按 ID 比较恒等，
 	// slices.SortFunc 非稳定——输出顺序随 map 迭代序漂移，配 MaxItems/MaxBytes
 	// 时哪条被注入随运行变化，Result 不可复现。去重键对空 ID 条目是
-	// "text:"+Text，必不相同（同键已在去重时合并）。
+	// "text:"+Text，必不相同（同键已在去重时合并）；有 ID 条目恒为 "id:"+ID，
+	// 与空 ID 条目的键空间互斥（issue #179）。
 	slices.SortFunc(keys, func(a, b string) int {
 		ea, eb := latest[a], latest[b]
 		if c := ea.At.Compare(eb.At); c != 0 {
