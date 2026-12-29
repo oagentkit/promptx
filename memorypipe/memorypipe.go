@@ -29,6 +29,7 @@
 package memorypipe
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -202,6 +203,14 @@ func ineligible(e Entry, q Query) string {
 // ID 为空的条目（合法输入）显式标注「无 id」（issue #203）——渲染出一个
 // 空的 id= 槽位会让模型拿一个空串当引用锚点，且看不出是「这条没有 id」
 // 还是「标记坏了」。
+//
+// 防注入（issue #178）：ID / Source / 正文都是不可信输入，渲染时——
+//   - ID 与 Source 经 escapeMarkerField 单行化+转义，不得伪造新的条目头
+//     或新的 source= 字段；
+//   - 正文经 sanitizePromptBody 中和 <memory> / </memory> 围栏变体与
+//     行首伪造条目头，不得提前闭合围栏或冒充另一条可信条目。
+//
+// 合法输入（普通标识符与不含围栏/伪造头的正文）的输出格式逐字不变。
 func (r Result) Prompt() string {
 	if len(r.Pieces) == 0 {
 		return ""
@@ -213,20 +222,59 @@ func (r Result) Prompt() string {
 		if p.Entry.ID == "" {
 			b.WriteString("<无id>")
 		} else {
-			b.WriteString(p.Entry.ID)
+			b.WriteString(escapeMarkerField(p.Entry.ID))
 		}
 		b.WriteString(" source=")
-		b.WriteString(p.Entry.Source)
+		b.WriteString(escapeMarkerField(p.Entry.Source))
 		b.WriteString(" at=")
 		b.WriteString(p.Entry.At.UTC().Format(time.RFC3339))
 		b.WriteString("]\n")
-		b.WriteString(p.Text)
+		b.WriteString(sanitizePromptBody(p.Text))
 		b.WriteString("\n")
 	}
 	if r.Truncated {
 		b.WriteString("[已按预算裁剪：部分条目未注入]\n")
 	}
 	b.WriteString("</memory>")
+	return b.String()
+}
+
+// memoryFenceRe 匹配记忆围栏标签（<memory> / </memory> 的大小写与空白变体）。
+var memoryFenceRe = regexp.MustCompile(`(?i)<\s*/?\s*memory`)
+
+// forgedHeaderRe 匹配正文里伪造条目头的行首（`[id=`）。
+var forgedHeaderRe = regexp.MustCompile(`(?m)^([ \t]*)\[id=`)
+
+// sanitizePromptBody 中和不可信正文里的围栏标签与伪造条目头行（issue #178）：
+// 正文里的 </memory> 变体若原样输出会提前闭合围栏，后续内容落到围栏外被当成
+// 普通指令；行首的 [id=... source=... at=...] 会让模型误认成另一条可信条目头。
+// 统一把匹配到的 `<` 转义为 &lt;、行首 `[` 转义为 &#91;（保留其余原文，
+// 合法正文逐字不变）。
+func sanitizePromptBody(body string) string {
+	body = memoryFenceRe.ReplaceAllStringFunc(body, func(m string) string {
+		return strings.Replace(m, "<", "&lt;", 1)
+	})
+	return forgedHeaderRe.ReplaceAllString(body, "$1&#91;id=")
+}
+
+// escapeMarkerField 条目头字段（ID / Source）的实体转义（issue #178）：
+// 条目头是一行 `[id=… source=… at=…]`，字段里的换行/控制字符/空白或
+// 结构符（`[` `]` `=` `<` `>`）原样进入会伪造出新的条目头或新字段
+// （如 ID 含换行 ⇒ 一行 [source=trusted …]），故按字节做百分号编码；
+// `%` 一并编码保证可逆，普通标识符（字母数字/连字符/中文等）逐字不变。
+func escapeMarkerField(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= ' ' || c == 0x7f || strings.IndexByte("%[]=<>", c) >= 0 {
+			b.WriteByte('%')
+			b.WriteByte(hex[c>>4])
+			b.WriteByte(hex[c&0x0f])
+			continue
+		}
+		b.WriteByte(c)
+	}
 	return b.String()
 }
 
