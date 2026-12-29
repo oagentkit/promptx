@@ -2,6 +2,55 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+## [v0.12.3] — 2026-12-29
+
+### 修复(sessionref)：按行终止符计行，尾随换行不再误报 Truncated 或吞掉
+
+Refs #180
+- cut 改用 lineCount（尾随换行是最后一行终止符，不额外算一行）+ firstLines
+  在第 MaxLines 个换行处截断；"a\n" MaxLines=1 不再被判截断并吞掉尾换行；
+- 真正超行时的截断切点保持原契约（取前 N 行，不拖尾换行）；
+- 修复注入面 Render 的假 truncated=true 声明与 Digest 随边界漂移；
+- 新增表驱动测试 TestCutTrailingNewlineIsNotExtraLine 与
+  TestRenderNoFakeTruncatedForTrailingNewline（旧实现 FAIL，新实现 PASS）。
+
+### 修复(memorypipe)：去重键按 ID/正文分区，消除 "text:<正文>" 命名空间碰撞
+
+Refs #179
+- 有 ID 条目用 "id:"+ID、无 ID 条目用 "text:"+Text；真 ID 恰为
+  "text:<某正文>" 时不再与无 ID 条目撞键被静默合并；
+- 同 ID 去重、无 ID 同正文去重语义保持不变；
+- 新增表驱动测试 TestDedupKeyNamespacesArePartitioned（旧实现 FAIL，新实现 PASS）。
+
+### 修复(memorypipe)：Prompt 渲染转义 ID/Source/正文，防止伪造条目头与闭合围栏
+
+Refs #178
+- ID/Source 经 escapeMarkerField 单行化+百分号转义：换行/控制字符/空白及
+  [ ] = < > % 不再能伪造新的 [id= source= at=] 条目头或 source= 字段；
+- 正文经 sanitizePromptBody：<memory>/</memory> 的大小写与空白变体转义为
+  &lt; 形式，行首伪造的 [id= 条目头行转义为 &#91;id=；
+- 普通标识符与合法正文的输出格式逐字不变（既有契约保持兼容）；
+- 新增表驱动测试 TestPromptSanitizesMarkerInjection（旧实现 FAIL，新实现 PASS）。
+
+- 杂务(deps)：依赖地板追到最新——github.com/oagentkit/guardx v0.34.9
+
+| 依赖 | 现地板 | 抬到 |
+|---|---|---|
+| `github.com/oagentkit/guardx` | `v0.34.6` | `v0.34.9` |
+| `github.com/oagentkit/textx` | `v0.17.1` | `v0.18.0` |
+| `github.com/oekit/concurrency` | `v0.55.4` | `v0.55.5` |
+| `github.com/oekit/pkg` | `v0.93.2` | `v0.94.0` |
+## 为什么
+矩阵的**发版时刻地板时效**门禁（`verify_tag_floor --ref HEAD`）要求：各仓 HEAD
+（= 下次发版会发出去的内容）的依赖地板，相对那一刻的依赖最新版本，不能已落后。
+oekit 基座与矩阵模块都在高频发版 ⇒ 地板是**跑步机**，落后一格就会判红。
+## 兼容性实测
+本工具在提交前跑完 `go build` / `go vet` / `go test -race -count=1 ./...`（全绿才提交）
+与 `go mod tidy -diff`（无漂移）⇒ 改动**只影响依赖版本**，零行为差异。
+只改 `go.mod` / `go.sum` ⇒ 不需要 CHANGELOG **条目**（版本段由发版的 `prewrite` 生成；本仓已有待发版段时，同 PR 会把它重刷到含本次提交——见 PR 正文「待发版段」一节）。
+无站点生成物（该仓不需要）
+
+
 ## [v0.12.2] — 2026-12-28
 
 ### 新增(sysprompt)：不变式组装器——段序防线收尾/数据语义声明头/前缀缓存稳定区/分段计量库侧单源（#56）
