@@ -145,15 +145,17 @@ func Capture(source string, version uint64, at, expires time.Time, body string, 
 //
 // 切在半个字符上会产出非法 UTF-8：多数 LLM 客户端会把它替换成 U+FFFD 或直接
 // 报错，而错误信息不会提「是你的裁剪切坏了」。
+//
+// 行数按行终止符计（issue #180）：尾随换行是最后一行的终止符而非多出一行。
+// 旧实现用 strings.Split(out, "\n") 计行，"a\n" 被拆成 ["a",""] 算 2 行，
+// MaxLines=1 时误报 Truncated=true 并吞掉尾换行（注入面出现假的
+// truncated=true 声明，Digest 也随边界漂移）。
 func cut(body string, b Bounds) (string, bool) {
 	truncated := false
 	out := body
-	if b.MaxLines > 0 {
-		lines := strings.Split(out, "\n")
-		if len(lines) > b.MaxLines {
-			out = strings.Join(lines[:b.MaxLines], "\n")
-			truncated = true
-		}
+	if b.MaxLines > 0 && lineCount(out) > b.MaxLines {
+		out = firstLines(out, b.MaxLines)
+		truncated = true
 	}
 	if b.MaxBytes > 0 && len(out) > b.MaxBytes {
 		// 边界回退委托 oekit/pkg/stringx.TruncBytes：它从预算处**向前**扫到最近的
@@ -165,6 +167,37 @@ func cut(body string, b Bounds) (string, bool) {
 		truncated = true
 	}
 	return out, truncated
+}
+
+// lineCount 按行终止符计行：尾随换行是最后一行的终止符而不是多出一行。
+//
+// "a\n" 为 1 行、"a\nb\n" 为 2 行、"a\nb" 为 2 行、"\n" 为 1 行、"" 为 0 行。
+func lineCount(s string) int {
+	if s == "" {
+		return 0
+	}
+	n := strings.Count(s, "\n")
+	if !strings.HasSuffix(s, "\n") {
+		n++
+	}
+	return n
+}
+
+// firstLines 取前 n 行（n > 0）：保留原始行间换行，切点落在第 n 行的行终止符处
+// （截断结果不拖尾换行，与既有按行裁剪契约一致）。
+func firstLines(s string, n int) string {
+	pos := 0
+	for i := 0; i < n; i++ {
+		idx := strings.IndexByte(s[pos:], '\n')
+		if idx < 0 {
+			return s
+		}
+		if i == n-1 {
+			return s[:pos+idx]
+		}
+		pos += idx + 1
+	}
+	return s
 }
 
 // State 计算快照相对 now 与源当前版本的状态。
