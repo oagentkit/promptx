@@ -248,8 +248,11 @@ func (r Result) Prompt() string {
 // memoryFenceRe 匹配记忆围栏标签（<memory> / </memory> 的大小写与空白变体）。
 var memoryFenceRe = regexp.MustCompile(`(?i)<\s*/?\s*memory`)
 
-// forgedHeaderRe 匹配正文里伪造条目头的行首（`[id=`）。
-var forgedHeaderRe = regexp.MustCompile(`(?m)^([ \t]*)\[id=`)
+// forgedHeaderRe 匹配正文里伪造条目头的行首（`[id=`）。行边界与渲染器同口径：
+// 文本首、LF、CRLF、裸 CR、U+2028（LINE SEPARATOR）、U+2029（PARAGRAPH
+// SEPARATOR）（issue #193：Go 的 (?m)^ 只认 \n，U+2028/U+2029/裸 CR 之后的
+// [id= 会整段漏过守卫）。
+var forgedHeaderRe = regexp.MustCompile(`(^|\r\n|\r|\n|\x{2028}|\x{2029})([ \t]*)\[id=`)
 
 // sanitizePromptBody 中和不可信正文里的围栏标签与伪造条目头行（issue #178）：
 // 正文里的 </memory> 变体若原样输出会提前闭合围栏，后续内容落到围栏外被当成
@@ -260,7 +263,7 @@ func sanitizePromptBody(body string) string {
 	body = memoryFenceRe.ReplaceAllStringFunc(body, func(m string) string {
 		return strings.Replace(m, "<", "&lt;", 1)
 	})
-	return forgedHeaderRe.ReplaceAllString(body, "$1&#91;id=")
+	return forgedHeaderRe.ReplaceAllString(body, "$1$2&#91;id=")
 }
 
 // escapeMarkerField 条目头字段（ID / Source）的实体转义（issue #178）：
