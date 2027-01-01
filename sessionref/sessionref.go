@@ -169,33 +169,66 @@ func cut(body string, b Bounds) (string, bool) {
 	return out, truncated
 }
 
+// nextLineBreak 返回 s 中首个行终止符的起点与宽度（无终止符返回 -1,0）。
+// 行边界与 conversation 包同口径（issue #196）：LF、CRLF（2 字节算一个终止符，
+// 不重复计行）、裸 CR、U+0085(NEL)、U+2028(LS)、U+2029(PS)。
+func nextLineBreak(s string) (idx, width int) {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\n':
+			return i, 1
+		case '\r':
+			if i+1 < len(s) && s[i+1] == '\n' {
+				return i, 2
+			}
+			return i, 1
+		case 0xC2: // U+0085 NEL（C2 85）
+			if i+1 < len(s) && s[i+1] == 0x85 {
+				return i, 2
+			}
+		case 0xE2: // U+2028 LS / U+2029 PS（E2 80 A8 / E2 80 A9）
+			if i+2 < len(s) && s[i+1] == 0x80 && (s[i+2] == 0xA8 || s[i+2] == 0xA9) {
+				return i, 3
+			}
+		}
+	}
+	return -1, 0
+}
+
 // lineCount 按行终止符计行：尾随换行是最后一行的终止符而不是多出一行。
 //
-// "a\n" 为 1 行、"a\nb\n" 为 2 行、"a\nb" 为 2 行、"\n" 为 1 行、"" 为 0 行。
+// "a\n" 为 1 行、"a\nb\n" 为 2 行、"a\nb" 为 2 行、"\n" 为 1 行、"" 为 0 行；
+// 裸 CR / CRLF / NEL / LS / PS 同口径（issue #196）。
 func lineCount(s string) int {
 	if s == "" {
 		return 0
 	}
-	n := strings.Count(s, "\n")
-	if !strings.HasSuffix(s, "\n") {
+	n := 0
+	pos := 0
+	for pos < len(s) {
+		idx, width := nextLineBreak(s[pos:])
+		if idx < 0 {
+			return n + 1 // 剩余无终止符的内容算最后一行
+		}
 		n++
+		pos += idx + width
 	}
-	return n
+	return n // 以行终止符收尾：尾终止符不额外加行
 }
 
 // firstLines 取前 n 行（n > 0）：保留原始行间换行，切点落在第 n 行的行终止符处
-// （截断结果不拖尾换行，与既有按行裁剪契约一致）。
+// （截断结果不拖尾换行、不残留 CRLF 的 \r，与按行裁剪契约一致；issue #196）。
 func firstLines(s string, n int) string {
 	pos := 0
 	for i := 0; i < n; i++ {
-		idx := strings.IndexByte(s[pos:], '\n')
+		idx, width := nextLineBreak(s[pos:])
 		if idx < 0 {
 			return s
 		}
 		if i == n-1 {
 			return s[:pos+idx]
 		}
-		pos += idx + 1
+		pos += idx + width
 	}
 	return s
 }
