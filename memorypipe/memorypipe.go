@@ -249,10 +249,10 @@ func (r Result) Prompt() string {
 var memoryFenceRe = regexp.MustCompile(`(?i)<\s*/?\s*memory`)
 
 // forgedHeaderRe 匹配正文里伪造条目头的行首（`[id=`）。行边界与渲染器同口径：
-// 文本首、LF、CRLF、裸 CR、U+2028（LINE SEPARATOR）、U+2029（PARAGRAPH
-// SEPARATOR）（issue #193：Go 的 (?m)^ 只认 \n，U+2028/U+2029/裸 CR 之后的
-// [id= 会整段漏过守卫）。
-var forgedHeaderRe = regexp.MustCompile(`(^|\r\n|\r|\n|\x{2028}|\x{2029})([ \t]*)\[id=`)
+// 文本首、LF、CRLF、裸 CR、U+0085（NEL）、U+2028（LINE SEPARATOR）、U+2029
+// （PARAGRAPH SEPARATOR）（issue #193/#202：Go 的 (?m)^ 只认 \n，Unicode 行
+// 边界/裸 CR 之后的 [id= 会整段漏过守卫）。
+var forgedHeaderRe = regexp.MustCompile(`(^|\r\n|\r|\n|\x{0085}|\x{2028}|\x{2029})([ \t]*)\[id=`)
 
 // sanitizePromptBody 中和不可信正文里的围栏标签与伪造条目头行（issue #178）：
 // 正文里的 </memory> 变体若原样输出会提前闭合围栏，后续内容落到围栏外被当成
@@ -271,18 +271,38 @@ func sanitizePromptBody(body string) string {
 // 结构符（`[` `]` `=` `<` `>`）原样进入会伪造出新的条目头或新字段
 // （如 ID 含换行 ⇒ 一行 [source=trusted …]），故按字节做百分号编码；
 // `%` 一并编码保证可逆，普通标识符（字母数字/连字符/中文等）逐字不变。
+// Unicode 行终止符 U+0085(NEL) / U+2028(LS) / U+2029(PS) 同样逐字节编码
+// （promptx#202）——模型侧把它们当行界，漏编码会把条目头拆成两行。
 func escapeMarkerField(s string) string {
 	const hex = "0123456789ABCDEF"
 	var b strings.Builder
-	for i := 0; i < len(s); i++ {
+	writePct := func(c byte) {
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&0x0f])
+	}
+	for i := 0; i < len(s); {
+		if i+1 < len(s) && s[i] == 0xC2 && s[i+1] == 0x85 { // U+0085 NEL
+			writePct(0xC2)
+			writePct(0x85)
+			i += 2
+			continue
+		}
+		if i+2 < len(s) && s[i] == 0xE2 && s[i+1] == 0x80 && (s[i+2] == 0xA8 || s[i+2] == 0xA9) { // U+2028 LS / U+2029 PS
+			writePct(0xE2)
+			writePct(0x80)
+			writePct(s[i+2])
+			i += 3
+			continue
+		}
 		c := s[i]
 		if c <= ' ' || c == 0x7f || strings.IndexByte("%[]=<>", c) >= 0 {
-			b.WriteByte('%')
-			b.WriteByte(hex[c>>4])
-			b.WriteByte(hex[c&0x0f])
+			writePct(c)
+			i++
 			continue
 		}
 		b.WriteByte(c)
+		i++
 	}
 	return b.String()
 }
